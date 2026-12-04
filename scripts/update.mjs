@@ -15,6 +15,7 @@ const FUTURE_DAYS = 120; // et celles annoncées dans les 4 prochains mois
 const GENRES = [
   { key: null, deezer: 0 },
   { key: 'Kompa', deezer: null, match: /kompa|konpa|compas|zouk|kizomba|kuduro|semba|tarraxinha|antilles|bouyon/i },
+  { key: 'Bachata', deezer: null, match: /bachata/i },
   { key: 'Latino', deezer: 197, match: /latin|reggaet[oó]n|urban[oa]|dembow|perreo|salsa|bachata|cumbia|merengue|corridos|regional mexican|m[uú]sica mexicana|tropical/i },
   { key: 'Afro', deezer: 2, match: /afro|african|africa|amapiano|highlife|coupé|ndombolo|bongo|gqom|naija/i },
   { key: 'R&B', deezer: 165, match: /r&b|rnb|soul/i },
@@ -38,6 +39,14 @@ const MIN = addDays(TODAY, -PAST_DAYS), MAX = addDays(TODAY, FUTURE_DAYS);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
   .replace(/\(.*?\)|\[.*?\]|- ?(deluxe|edition|remaster|single|ep).*$/g, '').replace(/[^a-z0-9]/g, '');
+// artistes de bachata : Apple les range souvent en « Tropical », sans le mot bachata
+const BACHATA_ARTISTS = ['Romeo Santos', 'Prince Royce', 'Aventura', 'Grupo Extra', 'Xtreme', 'Frank Reyes', 'Anthony Santos',
+  'Raulin Rodriguez', 'Kiko Rodriguez', 'Yoskar Sarante', 'Yiyo Sarante', 'Daniel Santacruz', 'Leslie Grace', 'Luis Vargas', 'Joe Veras',
+  'Elvis Martinez', 'Toby Love', 'Monchy & Alexandra', 'Zacarías Ferreira', 'Hector Acosta', 'Dani J', 'Chantel', 'Teodoro Reyes',
+  'Henry Santos', 'Lenny Santos', 'Joan Soriano', 'Pinto Picasso', 'Alex Bueno', 'Karlos Rosé', 'Manny Rod', 'Daniel Santacruz',
+  'Carlos y Alejandra', 'Johnny Sky', 'Vincent Ballesteros', 'Mickael Larrage', 'Juan Luis Guerra', 'Marino Castellanos', 'Grupo Bachata Kings'];
+const BACHATA_RE = new RegExp('\\b(' + BACHATA_ARTISTS.map(a => a.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')\\b');
+const isBachataArtist = artist => BACHATA_RE.test(String(artist || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
 const genreFrom = txt => { for (const g of GENRES) if (g.match && g.match.test(txt || '')) return g.key; return null; };
 const kindOf = t => { t = String(t || '').toLowerCase(); if (t.includes('single')) return 'Single'; if (t === 'ep' || / ep\b|- ep/.test(t)) return 'EP'; return 'Album'; };
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -154,7 +163,9 @@ async function itunesMatch(a) {
 }
 
 // classements Apple par genre (ancien flux RSS iTunes) : Pop, Variété française, Latin
-const GENRE_CHARTS = [['fr', 14], ['fr', 50000064], ['us', 14], ['gb', 14], ['us', 12], ['mx', 12], ['es', 12], ['fr', 12]];
+const GENRE_CHARTS = [['fr', 14], ['fr', 50000064], ['us', 14], ['gb', 14], ['us', 12], ['mx', 12], ['es', 12], ['fr', 12],
+  // sous-genres latins (dont « Salsa y Tropical », où Apple range la bachata)
+  ['us', 1116], ['us', 1117], ['us', 1119], ['us', 1120], ['us', 1121], ['us', 1122], ['do', 12], ['do', 1121]];
 async function genreCharts() {
   const out = [];
   for (const [cc, gid] of GENRE_CHARTS) for (const feed of ['topalbums', 'topsongs']) {
@@ -166,12 +177,12 @@ async function genreCharts() {
         const imgs = e['im:image'] || [];
         const raw = feed === 'topsongs' ? (e['im:collection']?.['im:name']?.label || '') : (e['im:name']?.label || '');
         out.push({ id: 'ap' + (e.id?.attributes?.['im:id'] || i), title: cleanTitle(e['im:name']?.label), artist: e['im:artist']?.label,
-          genre: genreFrom(style) || { 12: 'Latino', 14: 'Pop', 50000064: 'Pop' }[gid], style, date: (e['im:releaseDate']?.label || '').slice(0, 10),
+          genre: genreFrom(style) || { 14: 'Pop', 50000064: 'Pop' }[gid] || (gid === 12 || gid > 1100 ? 'Latino' : null), style, date: (e['im:releaseDate']?.label || '').slice(0, 10),
           kind: feed === 'topsongs' || /- Single$/i.test(raw) ? 'Single' : kindOf(raw),
           cover: big((imgs[imgs.length - 1]?.label || '').replace(/\/\d+x\d+bb\./, '/100x100bb.')), url: e.link?.attributes?.href || e.id?.label,
           source: 'Apple Music', region: Object.keys(REGIONS).find(R => REGIONS[R].apple.includes(cc)) || null, rank: i + 1 });
       }
-      log('Classement genre', gid, cc, feed, entries.length);
+      log('Classement genre', gid, cc, feed, entries.length, '— styles :', [...new Set(entries.map(e => e.category?.attributes?.label))].slice(0, 4).join(', '));
     } catch (e) { log('Classement genre', gid, cc, feed, 'ÉCHEC', e.message); }
   }
   return out;
@@ -182,7 +193,27 @@ const SEEDS = [
   ['Kompa', ['kompa', 'konpa', 'compas haiti', 'zouk', 'zouk love', 'kizomba', 'ghetto zouk', 'kuduro'], ['fr', 'us', 'pt']],
   ['Latino', ['reggaeton', 'reggaetón', 'urbano latino', 'perreo', 'dembow', 'latin trap', 'bachata'], ['us', 'mx', 'es']],
   ['Pop', ['pop française', 'variété française', 'chanson française', 'pop urbaine'], ['fr']],
+  ['Bachata', ['bachata', 'bachata 2026', 'bachata sensual', 'bachata remix'], ['us', 'es', 'fr']],
 ];
+// dernières sorties des artistes de bachata
+async function bachataArtists() {
+  const out = [];
+  for (const artist of [...new Set(BACHATA_ARTISTS)]) {
+    try {
+      const r = await itunes('https://itunes.apple.com/search?entity=album&limit=50&country=us&term=' + encodeURIComponent(artist));
+      let n = 0;
+      for (const a of r.results || []) {
+        const d = (a.releaseDate || '').slice(0, 10);
+        if (d < MIN || d > MAX || !isBachataArtist(a.artistName)) continue;
+        n++; out.push({ id: 'it' + a.collectionId, title: cleanTitle(a.collectionName), artist: a.artistName, genre: 'Bachata', lock: 1, style: a.primaryGenreName,
+          date: d, kind: /- Single$/i.test(a.collectionName) || a.trackCount <= 3 ? 'Single' : /- EP$/i.test(a.collectionName) || a.trackCount <= 7 ? 'EP' : 'Album',
+          cover: big(a.artworkUrl100), url: a.collectionViewUrl, source: 'Apple Music', region: 'LA' });
+      }
+      if (n) log('Bachata', artist, n);
+    } catch (e) { log('Bachata', artist, 'ÉCHEC', e.message); }
+  }
+  return out;
+}
 async function seeds() {
   const out = [];
   for (const [key, terms, ccs] of SEEDS) for (const term of terms) for (const cc of ccs) {
@@ -241,6 +272,7 @@ add(await appleTop());
 add(await musicbrainz());
 add(await genreCharts());
 add(await seeds());
+add(await bachataArtists());
 
 // on récupère ce que les passages précédents avaient déjà trouvé
 for (const [k, a] of store) {
@@ -270,6 +302,7 @@ let gFound = 0;
 for (const a of noGenre.slice(0, 260)) { const m = await itunesMatch(a); a.checked = 1; if (m?.style) a.style ||= m.style; if (m?.genre) { a.genre = m.genre; gFound++; } }
 // un style connu peut aussi donner le genre (ex. « Zouk » → Kompa)
 // le style indiqué par Apple fait foi (sauf pour garder les morceaux Kompa classés « Variété »)
+for (const a of store.values()) if (isBachataArtist(a.artist) || /bachata/i.test(a.title + ' ' + (a.style || ''))) { a.genre = 'Bachata'; a.lock = 1; }
 for (const a of store.values()) if (a.style && !a.lock) { const g = genreFrom(a.style); if (g && !(a.genre === 'Kompa' && g === 'Pop')) a.genre = g; }
 log('Genres trouvés :', gFound);
 
